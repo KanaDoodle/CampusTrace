@@ -1,2 +1,0 @@
-invalid registry
-exit status 1
