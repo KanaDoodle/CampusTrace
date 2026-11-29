@@ -21,10 +21,30 @@ type Client struct {
 
 func NewClient(endpoint, queryToken, writeToken string) (*Client, error) {
 	u, e := url.Parse(endpoint)
-	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" || len(queryToken) < 32 || writeToken != "" && (len(writeToken) < 32 || queryToken == writeToken) {
+	invalidURL := e != nil ||
+		u.Host == "" ||
+		(u.Scheme != "http" && u.Scheme != "https") ||
+		u.User != nil ||
+		u.RawQuery != "" ||
+		u.Fragment != "" ||
+		(u.Path != "" && u.Path != "/")
+	invalidTokens := len(queryToken) < 32 ||
+		(writeToken != "" && (len(writeToken) < 32 || queryToken == writeToken))
+	if invalidURL || invalidTokens {
 		return nil, ErrInvalid
 	}
-	return &Client{URL: strings.TrimRight(endpoint, "/"), QueryToken: queryToken, WriteToken: writeToken, guard: newQueryGuard(DefaultQueryPolicy(), nil), HTTP: &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &Client{
+		URL:        strings.TrimRight(endpoint, "/"),
+		QueryToken: queryToken,
+		WriteToken: writeToken,
+		guard:      newQueryGuard(DefaultQueryPolicy(), nil),
+		HTTP: &http.Client{
+			Timeout: 3 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}, nil
 }
 func (c *Client) call(ctx context.Context, path, token string, input, output any) (err error) {
 	ctx, span := observability.Client(ctx, "search.http")

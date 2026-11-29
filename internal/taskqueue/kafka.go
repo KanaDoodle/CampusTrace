@@ -38,7 +38,12 @@ type Broker struct {
 }
 
 func New(cfg Config) (*Broker, error) {
-	if cfg.DB == nil || len(cfg.Brokers) == 0 || cfg.Namespace == "" || cfg.Lease <= 0 || cfg.Lease > 10*time.Minute || cfg.Capacity < 1 || cfg.Capacity > 4096 || cfg.OwnerCapacity < 1 || cfg.OwnerCapacity > cfg.Capacity {
+	if cfg.DB == nil ||
+		len(cfg.Brokers) == 0 ||
+		cfg.Namespace == "" ||
+		cfg.Lease <= 0 || cfg.Lease > 10*time.Minute ||
+		cfg.Capacity < 1 || cfg.Capacity > 4096 ||
+		cfg.OwnerCapacity < 1 || cfg.OwnerCapacity > cfg.Capacity {
 		return nil, fmt.Errorf("invalid Kafka task configuration")
 	}
 	name := regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
@@ -59,7 +64,18 @@ func New(cfg Config) (*Broker, error) {
 		return nil, err
 	}
 
-	client, e := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.ClientID("campustrace-task-publisher"), kgo.RequiredAcks(kgo.AllISRAcks()), kgo.MaxProduceRequestsInflightPerBroker(1), kgo.ProducerLinger(10*time.Millisecond), kgo.MaxBufferedRecords(128), kgo.MaxBufferedBytes(8<<20), kgo.RecordDeliveryTimeout(5*time.Second), kgo.DialTimeout(2*time.Second), kgo.RequestTimeoutOverhead(2*time.Second))
+	client, e := kgo.NewClient(
+		kgo.SeedBrokers(cfg.Brokers...),
+		kgo.ClientID("campustrace-task-publisher"),
+		kgo.RequiredAcks(kgo.AllISRAcks()),
+		kgo.MaxProduceRequestsInflightPerBroker(1),
+		kgo.ProducerLinger(10*time.Millisecond),
+		kgo.MaxBufferedRecords(128),
+		kgo.MaxBufferedBytes(8<<20),
+		kgo.RecordDeliveryTimeout(5*time.Second),
+		kgo.DialTimeout(2*time.Second),
+		kgo.RequestTimeoutOverhead(2*time.Second),
+	)
 	if e != nil {
 		return nil, e
 	}

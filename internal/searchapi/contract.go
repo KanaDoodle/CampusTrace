@@ -50,7 +50,13 @@ func (d Document) ContentHash() string {
 	return hex.EncodeToString(h[:])
 }
 func (d Document) Valid() bool {
-	if !ID(d.Dataset) || !ID(d.ID) || d.Version < 1 || d.Hash != d.ContentHash() || len(d.Text) > 60000 || len(d.Company) > 200 || len(d.Title) > 300 || len(d.Locations) > 300 {
+	if !ID(d.Dataset) || !ID(d.ID) ||
+		d.Version < 1 ||
+		d.Hash != d.ContentHash() ||
+		len(d.Text) > 60000 ||
+		len(d.Company) > 200 ||
+		len(d.Title) > 300 ||
+		len(d.Locations) > 300 {
 		return false
 	}
 	for _, location := range d.Locations {
@@ -92,7 +98,14 @@ func (q *Query) Normalize() error {
 	if q.Limit == 0 {
 		q.Limit = 100
 	}
-	if q.Mode != "ALL" && q.Mode != "ANY" || q.Limit < 1 || q.Limit > MaxHits || len(q.Text) > 1000 || len(q.Exclude) > 1000 || len(q.Company) > 200 || len(q.City) > 200 || len(strings.Fields(q.Text)) > 12 || len(strings.Fields(q.Exclude)) > 12 {
+	if (q.Mode != "ALL" && q.Mode != "ANY") ||
+		q.Limit < 1 || q.Limit > MaxHits ||
+		len(q.Text) > 1000 ||
+		len(q.Exclude) > 1000 ||
+		len(q.Company) > 200 ||
+		len(q.City) > 200 ||
+		len(strings.Fields(q.Text)) > 12 ||
+		len(strings.Fields(q.Exclude)) > 12 {
 		return ErrInvalid
 	}
 	if q.JobType != "" && q.JobType != "FULL_TIME" && q.JobType != "INTERNSHIP" && q.JobType != "UNKNOWN" {

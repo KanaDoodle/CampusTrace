@@ -54,7 +54,19 @@ type Producer struct {
 }
 
 func base(c Config) []kgo.Opt {
-	return []kgo.Opt{kgo.SeedBrokers(c.Brokers...), kgo.ClientID("campustrace-events"), kgo.RequiredAcks(kgo.AllISRAcks()), kgo.MaxProduceRequestsInflightPerBroker(1), kgo.ProducerLinger(10 * time.Millisecond), kgo.MaxBufferedRecords(128), kgo.MaxBufferedBytes(8 << 20), kgo.ProducerBatchMaxBytes(1 << 20), kgo.RecordDeliveryTimeout(5 * time.Second), kgo.DialTimeout(2 * time.Second), kgo.RequestTimeoutOverhead(2 * time.Second)}
+	return []kgo.Opt{
+		kgo.SeedBrokers(c.Brokers...),
+		kgo.ClientID("campustrace-events"),
+		kgo.RequiredAcks(kgo.AllISRAcks()),
+		kgo.MaxProduceRequestsInflightPerBroker(1),
+		kgo.ProducerLinger(10 * time.Millisecond),
+		kgo.MaxBufferedRecords(128),
+		kgo.MaxBufferedBytes(8 << 20),
+		kgo.ProducerBatchMaxBytes(1 << 20),
+		kgo.RecordDeliveryTimeout(5 * time.Second),
+		kgo.DialTimeout(2 * time.Second),
+		kgo.RequestTimeoutOverhead(2 * time.Second),
+	}
 }
 func NewProducer(c Config) (*Producer, error) {
 	client, e := kgo.NewClient(base(c)...)
@@ -83,14 +95,33 @@ func (p *Producer) Publish(ctx context.Context, events []jobevent.Event) (err er
 		// Each durable event keeps its own parent even in a mixed-request batch.
 		send, span := observability.Producer(observability.Extract(ctx, event.TraceParent), "kafka.publish")
 		spans = append(spans, span)
-		records = append(records, &kgo.Record{Topic: p.Config.Topic, Key: []byte(event.Key()), Value: raw, Headers: []kgo.RecordHeader{{Key: "traceparent", Value: []byte(observability.TraceParent(send))}}})
+		records = append(records, &kgo.Record{
+			Topic: p.Config.Topic,
+			Key:   []byte(event.Key()),
+			Value: raw,
+			Headers: []kgo.RecordHeader{
+				{Key: "traceparent", Value: []byte(observability.TraceParent(send))},
+			},
+		})
 	}
 	return p.client.ProduceSync(ctx, records...).FirstErr()
 }
 func (p *Producer) quarantine(ctx context.Context, r *kgo.Record, reason string) error {
 	h := sha256.Sum256(r.Value)
-	body, _ := json.Marshal(map[string]any{"schema": 1, "source_topic": r.Topic, "consumer_group": p.Config.Group, "partition": r.Partition, "offset": r.Offset, "sha256": hex.EncodeToString(h[:]), "reason": reason})
-	return p.client.ProduceSync(ctx, &kgo.Record{Topic: p.Config.DLQ, Key: []byte(fmt.Sprintf("%s/%d/%d", r.Topic, r.Partition, r.Offset)), Value: body}).FirstErr()
+	body, _ := json.Marshal(map[string]any{
+		"schema":         1,
+		"source_topic":   r.Topic,
+		"consumer_group": p.Config.Group,
+		"partition":      r.Partition,
+		"offset":         r.Offset,
+		"sha256":         hex.EncodeToString(h[:]),
+		"reason":         reason,
+	})
+	return p.client.ProduceSync(ctx, &kgo.Record{
+		Topic: p.Config.DLQ,
+		Key:   []byte(fmt.Sprintf("%s/%d/%d", r.Topic, r.Partition, r.Offset)),
+		Value: body,
+	}).FirstErr()
 }
 
 type Consumer struct {

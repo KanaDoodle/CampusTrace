@@ -26,14 +26,34 @@ type QueryPolicy struct {
 }
 
 func DefaultQueryPolicy() QueryPolicy {
-	return QueryPolicy{Timeout: 200 * time.Millisecond, FallbackReserve: 150 * time.Millisecond, OpenFor: 2 * time.Second, MaxOpenFor: 8 * time.Second, MaxConcurrent: 8, FailureThreshold: 3}
+	return QueryPolicy{
+		Timeout:          200 * time.Millisecond,
+		FallbackReserve:  150 * time.Millisecond,
+		OpenFor:          2 * time.Second,
+		MaxOpenFor:       8 * time.Second,
+		MaxConcurrent:    8,
+		FailureThreshold: 3,
+	}
 }
 func (p QueryPolicy) Valid() bool {
-	return p.Timeout >= 20*time.Millisecond && p.Timeout <= RequestBudget && p.Timeout+p.FallbackReserve <= RequestBudget && p.FallbackReserve >= 20*time.Millisecond && p.FallbackReserve <= time.Second && p.OpenFor >= 50*time.Millisecond && p.MaxOpenFor >= p.OpenFor && p.MaxOpenFor <= time.Minute && p.MaxConcurrent >= 1 && p.MaxConcurrent <= 64 && p.FailureThreshold >= 1 && p.FailureThreshold <= 20
+	return p.Timeout >= 20*time.Millisecond &&
+		p.Timeout <= RequestBudget &&
+		p.FallbackReserve >= 20*time.Millisecond &&
+		p.FallbackReserve <= time.Second &&
+		p.Timeout+p.FallbackReserve <= RequestBudget &&
+		p.OpenFor >= 50*time.Millisecond &&
+		p.MaxOpenFor >= p.OpenFor &&
+		p.MaxOpenFor <= time.Minute &&
+		p.MaxConcurrent >= 1 && p.MaxConcurrent <= 64 &&
+		p.FailureThreshold >= 1 && p.FailureThreshold <= 20
 }
 func QueryPolicyFromEnv() (QueryPolicy, error) {
 	p := DefaultQueryPolicy()
-	for key, target := range map[string]*time.Duration{"SEARCH_QUERY_TIMEOUT_MS": &p.Timeout, "SEARCH_FALLBACK_RESERVE_MS": &p.FallbackReserve} {
+	envTargets := map[string]*time.Duration{
+		"SEARCH_QUERY_TIMEOUT_MS":    &p.Timeout,
+		"SEARCH_FALLBACK_RESERVE_MS": &p.FallbackReserve,
+	}
+	for key, target := range envTargets {
 		if raw := os.Getenv(key); raw != "" {
 			n, e := strconv.Atoi(raw)
 			if e != nil || n < 0 || n > 60000 {
