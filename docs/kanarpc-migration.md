@@ -61,5 +61,3 @@ CAMPUS_SMOKE_KAFKA=1 CAMPUS_OBSERVER_EVIDENCE=/tmp/ct-rpc-stack sh scripts/obser
 ```
 
 专项检查包括实际 TCP 上的远端取消、deadline、连接复用、有界过载、在途结果交付与 drain；实际 etcd 的双实例选址、节点撤出、lease 撤销恢复；Worker → RPC → SQL 的业务处理，以及派发前拒绝可重试、已派发超时不重放的调用凭据行为。
-
-本轮结果与运行环境见[验收记录](verification/kanarpc-migration-20261101/README.md)。历史性能与验收记录保持原版本，未将它们作为本次迁移的性能结果。

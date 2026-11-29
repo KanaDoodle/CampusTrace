@@ -1,7 +1,5 @@
 # 监控与分析任务排障
 
-组件版本与升级验收见[技术栈维护](stack-maintenance.md)。
-
 原有 `/metrics` JSON 保持兼容。新增 API `http://127.0.0.1:8080/metrics/prometheus` 和 Worker `http://127.0.0.1:18081/metrics/prometheus`，提供 Prometheus text exposition；Worker 在 Compose 内监听配置地址，可通过容器内部端口抓取，不需要把该端口发布到公网。
 
 Kafka 任务运行参数、旧 Redis 任务迁移及恢复机制见[可靠任务调度](task-scheduling.md)。Worker `/queues` 返回各固定通道的未完成、执行中、排队与容量指标；`TASK_HISTORY_HOURS` 控制 SQL 已完成任务的保留时间。
@@ -148,4 +146,4 @@ Worker 等待 MySQL、Redis、Kafka 主题和默认 Analysis，独立执行数�
 
 ## 岗位事件独立消费
 
-默认栈启动 Kafka 和 Notify，使用 MySQL 搜索。需要独立索引时用 `make search-stack` 增加 OpenSearch 和 Search 消费组。切换前先停止原来的应用实例并备份，避免两个 API/Worker 组合同时写入。回放、观测及验收命令见[岗位事件运行说明](job-events.md)。
+默认栈启动 Kafka 和 Notify，使用 MySQL 搜索。需要独立索引时用 `make search-stack` 增加 OpenSearch 和 Search 消费组。切换前先停止原来的应用实例并备份，避免两个 API/Worker 组合同时写入。故障隔离与回退策略见[Search 故障隔离与调优](search-resilience.md)。

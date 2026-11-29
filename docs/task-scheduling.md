@@ -42,7 +42,7 @@
 
 等待超时不调用模型，未处理项目保持 QUEUED，任务进入 `WAITING_AUTH`，execution_state 为 `MATCH_QUEUE_TIMEOUT`。暂停仍在排队的任务会立即保存 PAUSED 并取消等待；拿到许可后还会复查状态，不能多发一批。执行超时／429／连接错误保留失败状态，不自动重试已授权的深度分析。页面显示等待截止、执行截止及人工恢复建议。`GET /api/matching/tasks/scheduler` 返回本实例接纳状态及全局许可快照。旧 `peak_waiting` 字段保留为零；单任务响应包含 `execution_state`、`queue_until`、`execution_until`。
 
-SQL 账号行锁、执行 token／60 秒 lease 与 15 秒续租协调跨实例的同账号执行。API 进程各自限制已接纳的任务数；模型请求由[跨 API 模型执行控制](model-control.md)共享全局许可、公平队列与调用预算。旧同步 `/api/matching/analyze` 保留账号调用租约，并在实际调用模型时进入同一全局控制。
+SQL 账号行锁、执行 token／60 秒 lease 与 15 秒续租协调跨实例的同账号执行。API 进程各自限制已接纳的任务数；模型请求共享跨 API 的全局许可、公平队列与调用预算。旧同步 `/api/matching/analyze` 保留账号调用租约，并在实际调用模型时进入同一全局控制。
 
 
 ## 启动与从 Redis 升级
@@ -74,12 +74,10 @@ GOWORK=off go run ./cmd/tasks
 
 ## 验证
 
-本轮结果见 [Kafka 后台任务验收](verification/kafka-tasks-20261101/README.md)。
-
 `internal/taskqueue/kafka_test.go` 覆盖实际 MySQL/Kafka 下的并发容量、用户轮转、修订号、租约、延迟重试、死信重放、畸形消息、发送失败、消费失败重投和 SIGKILL 恢复。`internal/taskmigration` 验证旧任务交接与重复运行。业务回归继续覆盖分析去重、来源限速、任务取消、版本校验和权限。
 
 ```sh
 python3 scripts/verify-integration-isolation.py --race --count 1
 ```
 
-该脚本创建并清理独占的 MySQL、Redis、etcd 和 Kafka，不读取个人 `.env` 或已有数据卷。2026-10-30 的 Redis 队列反例与测量保留在[历史验收](adversarial-acceptance.md)，其数据不代表 Kafka 版本的性能。
+该脚本创建并清理独占的 MySQL、Redis、etcd 和 Kafka，不读取个人 `.env` 或已有数据卷。

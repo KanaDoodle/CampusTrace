@@ -33,7 +33,7 @@ make cli
 
 这会验证并保留新的 `campustrace_restore_<随机编号>` 数据库，当前运行数据库保持原样。一次性导入账号删除，现有 Compose 的 `campus` 账号获得恢复库的权限。恢复库的所有启用关注先暂停并增加调度版本；进行中的个人匹配任务转为 `WAITING_AUTH`，执行令牌与租约清除。个人资料、项目事实、匹配结果、投递历史保留。验证报告的逐表摘要记录的是这些恢复状态调整之前的数据，`recovery_changes` 单独记录状态调整数量；`job_dataset` 记录恢复前后的岗位数据集标识。
 
-切换数据库前应先完成或取消 [Search 在线重建](search-service.md)；不要在远端 `CUTTING/COMMITTED` 阶段换库。新副本清空自己的派生重建状态，不接管旧数据集未完成的远端操作。
+切换数据库前应先完成或取消 Search 在线重建；不要在远端 `CUTTING/COMMITTED` 阶段换库。新副本清空自己的派生重建状态，不接管旧数据集未完成的远端操作。
 
 确认副本后再切换：
 
@@ -60,7 +60,7 @@ Core 查询始终携带当前数据集。Search 使用 `dataset + job ID` 作为
 
 这是一种恢复副本的逻辑隔离，不是物理删除：旧 SQL 事件、Kafka 保留消息、OpenSearch 旧命名空间仍可能存在。它也不补回 t0 之后的业务写入，不提供跨系统时间点恢复、生产 RTO、固定 RPO 或全局 exactly-once。恢复演练必须在切换全部 Core 进程后再启用新写入；准备副本不是在线滚动切换协议。
 
-复现：`make recovery-test` 验证真实备份/导入、引用与账号隔离；`make kafka-test` 还包含真实 Kafka + OpenSearch 的 t0 恢复演练、旧消息重投、基线无新通知、恢复后新变更、重复准备以及故障回滚。全部使用脚本新建的合成容器，不读取 `.env`。本轮结果见 [恢复验收](verification/recovery-epoch-20261031/README.md)。
+复现：`make recovery-test` 验证真实备份/导入、引用与账号隔离；`make kafka-test` 还包含真实 Kafka + OpenSearch 的 t0 恢复演练、旧消息重投、基线无新通知、恢复后新变更、重复准备以及故障回滚。全部使用脚本新建的合成容器，不读取 `.env`。
 
 ## 历史保留
 

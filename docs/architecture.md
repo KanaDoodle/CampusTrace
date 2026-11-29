@@ -1,8 +1,8 @@
 # 架构与处理链路
 
-CampusTrace 以 MySQL 保存业务事实，通过 Kafka 投递任务、MySQL 管理调度状态，以独立 Analysis 和 Search 服务完成分析与检索。本文说明处理链路、服务分工和恢复机制。产品使用方式见 [README](../README.md)，匹配规则见 [岗位匹配与求职资料](matching.md)。
+CampusTrace 以 MySQL 保存业务事实，通过 Kafka 投递任务、MySQL 管理调度状态，以独立 Analysis 和 Search 服务完成分析与检索。本文说明处理链路、服务分工和恢复机制。产品使用方式见 [README](../README.md)。
 
-经审阅依据的说明任务默认由 API 进程直接调用服务器 `LLM_*` 配置的流式模型 API，保留 SQL 草稿、只读 SSE、取消及显式重试。Analysis RPC 与 etcd 提供分析调用与服务发现；独立实验的源码见[实验归档](../experiments/README.md)。见[模型后端选择](model-backends.md)。
+经审阅依据的说明任务默认由 API 进程直接调用服务器 `LLM_*` 配置的流式模型 API，保留 SQL 草稿、只读 SSE、取消及显式重试。Analysis RPC 与 etcd 提供分析调用与服务发现；独立实验的源码见[实验归档](../experiments/README.md)。
 
 ## 原文、证据和判断为什么分开保存
 
@@ -66,11 +66,11 @@ flowchart TD
   Tools --> RAG[MySQL chunks / BM25 + optional semantic vectors / RRF + rerank]
 ```
 
-MySQL 事务与唯一约束承担业务正确性；Kafka 承担消息投递，MySQL 任务日志管理重试与执行租约；Redis 承担限流、缓存及短期 Agent 状态。Analysis 通过 KanaRPC 返回候选 claims；可选 Search 通过版本化 HTTP 提供岗位全文检索，只拥有派生索引。主后端保留权限、决策与 CRUD 职责。同步、水位、回退和独立部署见 [Search 服务](search-service.md)。
+MySQL 事务与唯一约束承担业务正确性；Kafka 承担消息投递，MySQL 任务日志管理重试与执行租约；Redis 承担限流、缓存及短期 Agent 状态。Analysis 通过 KanaRPC 返回候选 claims；可选 Search 通过版本化 HTTP 提供岗位全文检索，只拥有派生索引。主后端保留权限、决策与 CRUD 职责。同步、回退与故障隔离见 [Search 故障隔离与调优](search-resilience.md)。
 
 ### 岗位事件独立消费
 
-基础 Compose 启动 Kafka 与 Notify；`compose.search.yml` 另外启用独立 Search。岗位写入和不可变事件 Outbox 同事务提交，Worker 发布到 Kafka；Search 与独立 Notify 进程使用不同消费组，业务效果持久化后才提交各自 offset。Search 索引确认与 Kafka 发布确认分开，未追平时 Core 继续基础回退；Notify 按当前权限和 SQL 回执去重。后台任务也通过 Kafka 投递，使用独立主题和消费组；MySQL 管理任务重试、容量和公平发布。Notify 仍属于 Core 业务域并共享其数据库，默认 Compose 使用单节点 Kafka，适合本地运行与验收。详细一致性与恢复机制见[岗位变更事件](job-events.md)。
+基础 Compose 启动 Kafka 与 Notify；`compose.search.yml` 另外启用独立 Search。岗位写入和不可变事件 Outbox 同事务提交，Worker 发布到 Kafka；Search 与独立 Notify 进程使用不同消费组，业务效果持久化后才提交各自 offset。Search 索引确认与 Kafka 发布确认分开，未追平时 Core 继续基础回退；Notify 按当前权限和 SQL 回执去重。后台任务也通过 Kafka 投递，使用独立主题和消费组；MySQL 管理任务重试、容量和公平发布。Notify 仍属于 Core 业务域并共享其数据库，默认 Compose 使用单节点 Kafka，适合本地运行与验收。
 
 ### 岗位来源、归并与变化记录
 
@@ -137,7 +137,7 @@ go run ./cmd/dlq -redrive TASK_ID
 
 [KanaRPC](https://github.com/KanaDoodle/KanaRPC) 提供 Context 优先的 RPC 内核、etcd 注册发现和连接管理。CampusTrace 的岗位分析通过它调用独立 Analysis 进程；Kafka 负责后台任务投递，RPC 承担 Worker 到分析服务的请求与响应。
 
-CampusTrace 是独立 module `github.com/KanaDoodle/CampusTrace`，固定依赖 `github.com/KanaDoodle/KanaRPC v0.0.0-20261031172914-7b63b80f0544`，导入根包、`discovery` 和 `routing` 的公开 API。`go.mod` 无 replace，正常构建使用 `GOWORK=off`，无需 sibling checkout。新版独立仓库与旧框架的沿革、许可见[依赖说明](dependency-audit.md)。
+CampusTrace 是独立 module `github.com/KanaDoodle/CampusTrace`，固定依赖 `github.com/KanaDoodle/KanaRPC v0.0.0-20261031172914-7b63b80f0544`，导入根包、`discovery` 和 `routing` 的公开 API。`go.mod` 无 replace，正常构建使用 `GOWORK=off`，无需 sibling checkout。迁移与幂等细节见[KanaRPC 接入设计](kanarpc-migration.md)。
 
 默认启动一个 Analysis 实例。每个实例以稳定 instance ID 注册到 `/campustrace/kanarpc/v2/services/CampusTraceAnalysis/`。Worker 从新鲜发现快照轮转选址，以有界连接池复用连接；节点撤出后退休连接，在途调用结束后回收。建连失败采用退避，失效连接在后续调用重新建立；一次业务调用只发送一次。快照保留 3 秒新鲜度门槛，过期时通过 SDK 公开 API 有界重建 watch，并校验集群与 revision 后替换；发现失去新鲜度时停止派发，不继续使用过期地址。
 
@@ -157,7 +157,7 @@ SQL 调用凭据继续保护付费分析。明确的提供商拒绝、连接池�
 
 默认 `DemoModel` 是确定性的离线自然语言路由器；可在网页「模型设置」中选择外部模型，或由部署者通过 `LLM_URL`、`LLM_API_KEY`、`LLM_MODEL` 提供服务器默认的 OpenAI-compatible chat endpoint。普通测试使用 scripted models，不需要外部凭据。
 
-`make eval` 还会运行 [Agent 评测基线](agent-evaluation.md)：24 例运行时边界检查和 43 例合成中文求职问题，逐项报告工具选择、参数、依据与拒答、调用次数及延迟。离线评测使用合成问题验证工具路由与执行行为；传入外部模型配置后，可对同一问题集执行模型评测。指标定义见对应评测文档。
+`make eval` 还会运行离线 Agent 评测基线：24 例运行时边界检查和 43 例合成中文求职问题，逐项报告工具选择、参数、依据与拒答、调用次数及延迟。离线评测使用合成问题验证工具路由与执行行为；传入外部模型配置后，可对同一问题集执行模型评测。
 
 「更多工具 → 求职问答」现在显示由成功工具观察确定性生成的简短回答，原始结构化记录折叠保留供核对。岗位雷达选择同一公司 2–8 个岗位后，可点「问 Agent」带入岗位编号。`get_match_result`、`compare_company_jobs` 复用岗位雷达相同的当前资料、岗位文字、模型身份与本轮额外姓名遮盖，只读取已有的深度匹配并返回有界脱敏摘要；待分析或已过期的结果不会显示旧分数或充当推荐。按公司全量比较最多读取既有的 200 个岗位，Agent 回传其中最多 8 个摘要并标明总数与截断；已有的同分并列、待更新和资料不足规则保持不变。`get_match_tasks` 只查询最近任务及失败阶段，不继续或重试付费分析。外部模型的本次求职问答仍会产生其自身的 API 调用；上述读取不会额外启动岗位深度分析。独立 stdio MCP 也提供匹配、公司比较、分析进度、待办查询，共九个只读工具。
 
@@ -173,13 +173,13 @@ SQL 调用凭据继续保护付费分析。明确的提供商拒绝、连接池�
 
 ### 任务执行与资料客户端
 
-常用 Skills 使用审核过的固定查询计划、MySQL 逐步检查点和带令牌的运行租约。问答按问题选择工具和相关记忆，临时只读网络失败最多重试一次；公共 HTTPS MCP 客户端只能读取用户选定的文本资源。模型分工和预算在每次请求前检查，usage 与估计分开。招聘变化使用事务事件与持久游标生成站内待办，不自动触发分析或投递。使用方法和具体限制见 [求职助手说明](agent-harness.md)。
+常用 Skills 使用审核过的固定查询计划、MySQL 逐步检查点和带令牌的运行租约。问答按问题选择工具和相关记忆，临时只读网络失败最多重试一次；公共 HTTPS MCP 客户端只能读取用户选定的文本资源。模型分工和预算在每次请求前检查，usage 与估计分开。招聘变化使用事务事件与持久游标生成站内待办，不自动触发分析或投递。
 
 ### RAG：关键词、语义检索与可选重排序
 
 默认 BM25 在本地检索当前账号的材料，中文 bigram 保留基础词法支持。用户可单独配置外部 Embedding 服务，预览确认材料后分批建立语义索引；两路按 RRF 合并，再可选对最多 20 个候选片段重排序，默认 Top5。旧 128 维 lexical-hash 字段保留兼容，不再参与新关键词排名。
 
-材料和模型版本隔离的向量仍存在 MySQL，没有新增 ANN 或独立向量数据库。每账号最多 10,000 段；索引输入与保存均有身份核对、账号租约和原子提交，删除会清理对应向量。模型失败明确显示回退，付费检索不自动重试。密钥留在浏览器、只随本次请求临时传递。完整用法、配置、容量和评测见 [学习资料检索](knowledge-retrieval.md)。
+材料和模型版本隔离的向量仍存在 MySQL，没有新增 ANN 或独立向量数据库。每账号最多 10,000 段；索引输入与保存均有身份核对、账号租约和原子提交，删除会清理对应向量。模型失败明确显示回退，付费检索不自动重试。密钥留在浏览器、只随本次请求临时传递。
 
 ### SSE 与 MCP
 
@@ -203,7 +203,7 @@ go run ./cmd/ingest -register-source -source company-careers -name 'Example care
 
 UI/API 可导入公共 URL；验证码、登录要求和 403 如实记录，不绕过。HTTP fetch 拒绝 private/loopback/link-local 地址，涵盖重定向与 DNS 解析。仅处理显式 text/HTML content type；解压后超过 1 MiB、不支持的编码或二进制类型返回 `PARSE_ERROR`，不会把部分文本当完整观察。
 
-使用 MCP 时先通过 `/auth/login` 获取 JWT，设置 `MCP_TOKEN`、相同的 `JWT_SECRET` 与数据库配置，再执行 `go run ./cmd/mcp-server`。Token 仅在进程启动时验证；改变身份或撤销访问需要重启 stdio server，1.0 不执行会话中的 JWT 过期/撤销检查。HTTP 接口详见 [API 文档](api.md)。
+使用 MCP 时先通过 `/auth/login` 获取 JWT，设置 `MCP_TOKEN`、相同的 `JWT_SECRET` 与数据库配置，再执行 `go run ./cmd/mcp-server`。Token 仅在进程启动时验证；改变身份或撤销访问需要重启 stdio server，1.0 不执行会话中的 JWT 过期/撤销检查。
 
 ### 现有数据迁移与处理版本
 
