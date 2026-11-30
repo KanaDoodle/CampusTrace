@@ -1,6 +1,6 @@
 # CampusTrace
 
-CampusTrace is a Go + Python/LangGraph **campus recruiting job analysis and interview-prep agent** system covering **job ingestion, side-by-side comparison with application-quota snapshots, reliable asynchronous analysis and search, and evidence-grounded interview preparation**.
+CampusTrace is a Go + Python/LangGraph **campus recruiting job analysis and interview-prep agent** system covering job ingestion and search, side-by-side company role comparison, controlled batch LLM analysis, and evidence-grounded interview preparation.
 
 [中文](README.md) | **English** · [Core Engineering](#core-engineering) · [Architecture](#architecture) · [Quick Start](#quick-start)
 
@@ -8,11 +8,10 @@ CampusTrace is a Go + Python/LangGraph **campus recruiting job analysis and inte
 
 ## Core Engineering
 
-- **Transactional Snapshots & Idempotent Submission**: Validates application quotas and freezes JD/resume snapshots inside a MySQL transaction with idempotent receipts ([docs/application-journey.md](docs/application-journey.md)).
-- **Transactional Outbox + Multi-Lane Kafka Tasks**: Routes background jobs through MySQL Outbox into 10 isolated Kafka topics/consumer groups with MySQL-backed execution leases (`lease > timeout`), delivery revisions, and delayed retries ([docs/task-scheduling.md](docs/task-scheduling.md)).
-- **KanaRPC Integration**: Connects `Worker → Analysis` over [KanaRPC](https://github.com/KanaDoodle/KanaRPC) (KNR2 protocol + etcd discovery) with cancellation propagation and explicit separation between pre-dispatch refusals (safe retry) and post-dispatch timeouts (`UNKNOWN`, never auto-replayed) ([docs/kanarpc-migration.md](docs/kanarpc-migration.md)).
-- **Search Fault Isolation & Go Memory Tuning**: Three-tier read budgets (Core / remote Search / SQL fallback) plus an epoch-fenced read circuit breaker cut fallback P95 from **1,250 ms to 6.8 ms**; `pprof`-guided optimization brought per-document fallback matching to **0 allocs** and reduced per-request allocation by **58%** on 10k-job scans ([docs/search-resilience.md](docs/search-resilience.md)).
-- **Go + Python/LangGraph Agent Control Plane**: LangGraph manages graph routing and SQLite checkpoints without holding API keys or DB write privileges; Go enforces auth, one-time capability tokens, model budgets, step-sequence idempotency, and `UNKNOWN`-state protection against duplicate paid calls ([docs/preparation-langgraph.md](docs/preparation-langgraph.md)).
+- **LangGraph Orchestration + Go Hybrid Retrieval**: Python/LangGraph handles interview-prep graph routing and SQLite WAL checkpoints without holding API keys or DB write privileges; Go executes **BM25 + vector hybrid retrieval (RRF fusion & optional rerank)**, LLM calls, verbatim citation checks, and human-confirmed writes via one-time capability tokens ([docs/preparation-langgraph.md](docs/preparation-langgraph.md)).
+- **Redis Lua Rate Limiting & MySQL LLM Concurrency Control**: Sliding-window rate limiting via Redis ZSet + Lua (server `TIME`) and `SETNX` + Lua distributed leases prevent duplicate triggers; MySQL pool locks and ledger rows bound cross-instance concurrency/quotas and hold timed-out calls in `UNKNOWN` state to prevent duplicate billing ([docs/architecture.md](docs/architecture.md)).
+- **Transactional Outbox, Multi-Lane Kafka & KanaRPC**: Routes slow ingestion/analysis jobs via MySQL Outbox into 10 isolated Kafka task lanes with manual post-settlement commits, fans out job mutations to independent `search` and `notify` services, and isolates `analysis` behind [KanaRPC](https://github.com/KanaDoodle/KanaRPC) + etcd discovery ([docs/task-scheduling.md](docs/task-scheduling.md), [docs/kanarpc-migration.md](docs/kanarpc-migration.md)).
+- **OpenSearch Fault Isolation & MySQL Fallback**: Independent OpenSearch service synced via Kafka with read circuit breaking (isolated from index writes), fallback timeout budgets, background probes, MySQL permission/hash re-hydration, and buffer-reused MySQL fallback scanning ([docs/search-resilience.md](docs/search-resilience.md)).
 
 ---
 
@@ -22,8 +21,9 @@ CampusTrace is a Go + Python/LangGraph **campus recruiting job analysis and inte
 flowchart LR
     UI["Browser"] --> API["Core API (Go)"]
     API --> SQL[("MySQL Truth / Outbox")]
+    API --> Redis[("Redis Rate Limit / Locks / Sessions")]
     API <-->|"Capability Token Callbacks"| Prep["Preparation Agent (Python / LangGraph)"]
-    Prep --> CP[("SQLite Checkpointer")]
+    Prep --> CP[("SQLite WAL Checkpointer")]
     SQL --> Tasks[("Kafka Task Topics")]
     Tasks --> Worker["Core Worker (Go)"]
     Worker --> SQL

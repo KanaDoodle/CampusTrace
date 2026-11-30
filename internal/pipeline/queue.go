@@ -50,16 +50,27 @@ func NewQueue(db *sql.DB, r *redis.Client, prefix string, capacity, ownerCapacit
 		meter = metrics[0]
 	}
 	var e error
-	q.Broker, e = taskqueue.New(taskqueue.Config{DB: db, Brokers: strings.Split(brokers, ","), Prefix: topic, Namespace: namespace, Metrics: meter, Lanes: QueueLanes(), Capacity: capacity, OwnerCapacity: ownerCapacity, Lease: lease, Validate: func(m taskqueue.Message) error {
-		t, e := Decode(m.Body)
-		if e != nil {
-			return e
-		}
-		if t.ID != m.ID || t.OwnerID != m.Owner || taskLane(t) != m.Lane {
-			return ErrWrongLane
-		}
-		return nil
-	}})
+	q.Broker, e = taskqueue.New(taskqueue.Config{
+		DB:            db,
+		Brokers:       strings.Split(brokers, ","),
+		Prefix:        topic,
+		Namespace:     namespace,
+		Metrics:       meter,
+		Lanes:         QueueLanes(),
+		Capacity:      capacity,
+		OwnerCapacity: ownerCapacity,
+		Lease:         lease,
+		Validate: func(m taskqueue.Message) error {
+			t, e := Decode(m.Body)
+			if e != nil {
+				return e
+			}
+			if t.ID != m.ID || t.OwnerID != m.Owner || taskLane(t) != m.Lane {
+				return ErrWrongLane
+			}
+			return nil
+		},
+	})
 	return q, e
 }
 func (q *Queue) Init(ctx context.Context) error {
@@ -227,7 +238,17 @@ func FailureOutcome(t p.Task, err error, maximum int) taskqueue.Outcome {
 }
 
 // Redis server time avoids host clock skew; the script records accepted requests only.
-var rateScript = redis.NewScript(`local t=redis.call('TIME');local now=t[1]*1000+math.floor(t[2]/1000);redis.call('ZREMRANGEBYSCORE',KEYS[1],'-inf',now-ARGV[1]);if redis.call('ZCARD',KEYS[1])>=tonumber(ARGV[2]) then return 0 end;redis.call('ZADD',KEYS[1],now,ARGV[3]);redis.call('PEXPIRE',KEYS[1],ARGV[1]);return 1`)
+var rateScript = redis.NewScript(`
+local t = redis.call('TIME')
+local now = t[1] * 1000 + math.floor(t[2] / 1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - ARGV[1])
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
+  return 0
+end
+redis.call('ZADD', KEYS[1], now, ARGV[3])
+redis.call('PEXPIRE', KEYS[1], ARGV[1])
+return 1
+`)
 
 func (q *Queue) Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, error) {
 	if limit < 1 || window <= 0 {
@@ -255,7 +276,13 @@ func Transient(err error) bool {
 			return false
 		}
 	}
-	for _, s := range []string{"timeout", "connection", "network", "429", "500", "502", "503", "504", "rate limit", "no instance", "circuit breaker", "eof", "deadlock", "try restarting transaction"} {
+	transientSubstrings := []string{
+		"timeout", "connection", "network",
+		"429", "500", "502", "503", "504",
+		"rate limit", "no instance", "circuit breaker",
+		"eof", "deadlock", "try restarting transaction",
+	}
+	for _, s := range transientSubstrings {
 		if strings.Contains(v, s) {
 			return true
 		}
@@ -289,8 +316,15 @@ func ValidateTask(t p.Task) error {
 			}
 		}
 	}
-	if t.Type == "SOURCE_IMPORT" && (len(t.EntityID) != 32 || t.Generation == 0 || t.ID != p.SourceImportTaskID(t.EntityID, t.Generation) || t.ProcessingVersion != "" || t.CorrelationID == "") {
-		return errors.New("schema: invalid source import envelope")
+	if t.Type == "SOURCE_IMPORT" {
+		invalid := len(t.EntityID) != 32 ||
+			t.Generation == 0 ||
+			t.ID != p.SourceImportTaskID(t.EntityID, t.Generation) ||
+			t.ProcessingVersion != "" ||
+			t.CorrelationID == ""
+		if invalid {
+			return errors.New("schema: invalid source import envelope")
+		}
 	}
 	if t.Type == "WATCH_CHECK" || t.Type == "WATCH_FETCH" {
 		if len(t.WatchID) != 32 || t.EntityID != t.WatchID || t.ScheduleVersion == 0 || t.CorrelationID == "" {
@@ -306,7 +340,16 @@ func ValidateTask(t p.Task) error {
 		return errors.New("schema: unexpected watch fields")
 	}
 
-	if strings.TrimSpace(t.ID) == "" || len(t.ID) > 100 || strings.TrimSpace(t.EntityID) == "" || len(t.EntityID) > 100 || len(t.CorrelationID) > 200 || t.Attempt < 1 || t.Attempt > MaxTaskAttempt || t.Version != 1 || (t.Type != "ANALYZE" && t.Type != "ASSESS" && t.Type != "WATCH_CHECK" && t.Type != "WATCH_FETCH" && t.Type != "SOURCE_IMPORT") {
+	validType := t.Type == "ANALYZE" ||
+		t.Type == "ASSESS" ||
+		t.Type == "WATCH_CHECK" ||
+		t.Type == "WATCH_FETCH" ||
+		t.Type == "SOURCE_IMPORT"
+	if strings.TrimSpace(t.ID) == "" || len(t.ID) > 100 ||
+		strings.TrimSpace(t.EntityID) == "" || len(t.EntityID) > 100 ||
+		len(t.CorrelationID) > 200 ||
+		t.Attempt < 1 || t.Attempt > MaxTaskAttempt ||
+		t.Version != 1 || !validType {
 		return errors.New("schema: invalid task envelope")
 	}
 	return nil

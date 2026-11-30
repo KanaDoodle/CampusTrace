@@ -1,13 +1,13 @@
 # CampusTrace
 
-CampusTrace 是一个面向校招求职的**岗位分析与面试准备 Agent** 系统（Go 后端 + Python / LangGraph），覆盖**招聘信息导入、岗位对比与限投留档、可靠异步分析与检索、以及基于本次申请留档的面试准备与复盘**。
+CampusTrace 是一个面向校招求职的**岗位分析与面试准备 Agent** 系统（Go 后端 + Python / LangGraph），覆盖招聘信息导入与检索、同公司岗位对比、批量岗位深度分析，以及结合个人简历与历史复盘的面试准备流程。
 
 **中文** | [English](README_EN.md) · [核心工程设计](#核心工程设计) · [系统架构](#系统架构) · [快速启动](#快速启动) · [文档导航](#文档导航)
 
 ```text
-招聘导入 → 岗位检索与对比 → 限投计划与材料冻结留档
+招聘导入 → 岗位检索与对比 → 限投计划与材料留档
                                     ↓
-下一次面试准备 ← 复盘学习资料 ← 面试通知与复盘归档
+下一次面试准备 ← 复盘知识检索 ← 面试通知与复盘归档
 ```
 
 <img src="docs/images/job-radar.jpg" width="720" alt="CampusTrace 岗位雷达界面">
@@ -16,13 +16,13 @@ CampusTrace 是一个面向校招求职的**岗位分析与面试准备 Agent** 
 
 ## 核心工程设计
 
-| 工程问题 | 设计与实现 | 详细文档 |
+| 模块 | 设计与实现 | 详细文档 |
 | --- | --- | --- |
-| **并发确认投递计划并防材料篡改** | MySQL 事务内复核剩余名额、原子提交整组计划与 JD/简历快照，通过幂等回执避免重复提交；后续修改个人简历不影响历史申请留档。 | [申请闭环](docs/application-journey.md) |
-| **慢任务异步执行、故障重投与隔离** | **MySQL 事务 Outbox + Kafka 分通道投递**（10 主题独立消费组隔离慢任务），MySQL 持久化执行租约（`lease > timeout`）、投递修订号与延迟重试，先提交业务结果再提交消费位点。 | [可靠任务调度](docs/task-scheduling.md) |
-| **基于 KanaRPC 实现分析链路治理** | `Worker → Analysis` 通过独立 Go 模块接入 [KanaRPC](https://github.com/KanaDoodle/KanaRPC)（KNR2 协议 + etcd 服务发现），打通远端取消传播、连接平滑摘除，并以 SQL 调用凭据严格区分“发送前拒载（可重试）”与“已派发超时（UNKNOWN 不重放）”。 | [KanaRPC 接入设计](docs/kanarpc-migration.md) |
-| **OpenSearch 故障隔离与回退性能调优** | Core / 远程查询 / SQL 回退三层并发与时间预算，带 `epoch` 隔离的查询熔断（读熔断不阻断写索引），故障回退 P95 从 **1,250 ms 降至 6.8 ms**；经 `pprof` 优化回退扫描，单文档匹配降至 **0 allocs**，1 万岗位扫描单请求内存分配下降 **58%**。 | [Search 故障隔离与调优](docs/search-resilience.md) |
-| **Go + Python/LangGraph 可恢复 Agent** | Python / LangGraph 仅负责状态图编排与 SQLite Checkpoint 中断恢复；Go 掌控账号认证、一次性能力令牌、模型预算预留、单步序号幂等重放与引用复核；模型响应丢失保留 **UNKNOWN 态** 防止自动重复付费调用。 | [Go + LangGraph 架构](docs/preparation-langgraph.md) |
+| **Agent 编排与混合检索** | Python / LangGraph 负责面试准备状态图编排与 SQLite WAL 检查点持久化，支持中途补充与中断续跑；Go 侧统一承接 **BM25 + 向量混合检索（RRF 融合与可选 Rerank）**、模型调用、原文引用校验与人工确认落库，实现编排与业务数据解耦。 | [Go + LangGraph 架构](docs/preparation-langgraph.md) |
+| **大模型限流与并发控制** | 采用 **Redis ZSet + Lua** 滑动窗口限流（使用 Redis 服务端 `TIME` 避免时钟偏差）与 `SETNX` + Lua 分布式租约锁防止重复触发；配合 MySQL 事务锁与任务表限制跨实例并发及每日额度，对已发出但超时未返回的请求标记为 `UNKNOWN` 待核对、不自动重试，避免重复计费。 | [系统架构](docs/architecture.md) |
+| **异步任务与服务拆分** | 采用 MySQL 事务 Outbox 配合 **Kafka 10 主题分通道消费**隔离抓取与分析等慢任务，结果落库后再手动提交位点，并通过独立岗位事件总线扇出至通知与搜索服务；岗位分析拆分为独立服务，由 [KanaRPC](https://github.com/KanaDoodle/KanaRPC) 与 etcd 接入。 | [可靠任务调度](docs/task-scheduling.md) · [KanaRPC 接入设计](docs/kanarpc-migration.md) |
+| **独立搜索与降级保护** | 独立部署 OpenSearch 搜索服务，通过 Kafka 异步同步岗位索引；查询链路实现读熔断（不阻断写索引）、超时预算预留与后台异步探活，命中结果回 MySQL 二次校验权限与版本；异常时降级为限并发 MySQL 查询，并复用缓冲区降低扫描内存开销。 | [Search 故障隔离与调优](docs/search-resilience.md) |
+| **投递计划与材料留档** | MySQL 事务内复核同公司限投名额并原子冻结 JD、简历与分析快照，凭幂等回执防止重复提交，后续修改简历不影响历史投递与复盘依据。 | [申请闭环](docs/application-journey.md) |
 
 ---
 
@@ -31,9 +31,10 @@ CampusTrace 是一个面向校招求职的**岗位分析与面试准备 Agent** 
 ```mermaid
 flowchart LR
     UI["浏览器"] --> API["Core API (Go)"]
-    API --> SQL[("MySQL 业务事实 / Outbox")]
-    API <-->|"受控单步回调 & 能力令牌"| Prep["Preparation Agent (Python / LangGraph)"]
-    Prep --> CP[("SQLite Checkpointer")]
+    API --> SQL[("MySQL 业务数据 / Outbox")]
+    API --> Redis[("Redis 限流 / 分布式锁 / 会话")]
+    API <-->|"能力令牌回调"| Prep["Preparation Agent (Python / LangGraph)"]
+    Prep --> CP[("SQLite WAL Checkpointer")]
     SQL --> Tasks[("Kafka 任务主题")]
     Tasks --> Worker["Core Worker (Go)"]
     Worker --> SQL
@@ -47,11 +48,11 @@ flowchart LR
     Notify --> SQL
 ```
 
-- **Core（Go + MySQL + Kafka + Redis）**：承载业务事实、权限、事务 Outbox、投递留档、复盘检索与 Agent 受控工具/预算面。
-- **Analysis（独立 Go 服务）**：通过 [KanaRPC](https://github.com/KanaDoodle/KanaRPC) 与 etcd 提供结构化岗位分析，支持有界执行槽、远端取消与优雅停机。
-- **Search / Notify**：共享同一岗位事件流、使用独立 Kafka 消费组；Search 只维护 OpenSearch 派生索引，故障时 Core 有界回退到 MySQL 并保持权限与版本校验。
-- **Preparation（Python / LangGraph）**：运行在内部网络，不持有模型密钥或数据库写权限；用户确认并经 Go 复核引用和版本后才幂等落库。
-- **观测栈（按需启用）**：OpenTelemetry + Prometheus + Grafana + Tempo + k6。
+- **Core API / Worker（Go + MySQL + Redis + Kafka）**：承载业务数据、认证会话、Redis Lua 限流与租约锁、混合检索、事务 Outbox 与异步任务消费。
+- **Preparation（Python / LangGraph）**：运行于内部网络，负责面试准备与项目答辩状态图编排及检查点持久化，不持有模型密钥或数据库写权限。
+- **Analysis（独立 Go 服务）**：通过 [KanaRPC](https://github.com/KanaDoodle/KanaRPC) 与 etcd 提供结构化岗位分析，支持有界并发、远端取消与优雅停机。
+- **Search / Notify（独立 Go 服务）**：共享 Kafka 岗位事件总线、各自维护独立消费组；Search 仅维护 OpenSearch 派生索引，故障时 Core 有界降级至 MySQL。
+- **观测栈（按需启用）**：OpenTelemetry + Prometheus + Grafana + Tempo。
 
 ---
 
@@ -121,10 +122,10 @@ make performance-test
 
 | 文档 | 内容 |
 | --- | --- |
-| [系统架构](docs/architecture.md) | 模块边界、数据一致性、事件驱动与扩展设计 |
+| [系统架构](docs/architecture.md) | 6 服务分工、Redis/MySQL/Kafka 职责边界、混合检索与模型并发控制 |
 | [可靠任务调度](docs/task-scheduling.md) | MySQL Outbox、Kafka 分通道消费、租约重试与死信重放 |
-| [Search 故障隔离与调优](docs/search-resilience.md) | 三层预算、带 epoch 查询熔断、1 万岗位 `pprof`/0-alloc 调优记录 |
-| [KanaRPC 接入设计](docs/kanarpc-migration.md) | Worker → Analysis 迁移细节、etcd 发现与调用凭据幂等语义 |
+| [Search 故障隔离与调优](docs/search-resilience.md) | 三层预算、查询熔断、后台探活与 MySQL 降级扫描优化 |
+| [KanaRPC 接入设计](docs/kanarpc-migration.md) | Worker → Analysis 迁移细节、etcd 服务发现与调用凭据语义 |
 | [Go + LangGraph 架构](docs/preparation-langgraph.md) | 双进程职责划分、能力令牌、检查点恢复与 UNKNOWN 态保护 |
 | [申请闭环](docs/application-journey.md) | 选岗比较、限投留档、面试准备与复盘联动 |
 | [运维与观测](docs/operations.md) / [备份恢复](docs/recovery.md) | Compose 组合部署、观测面板与数据库恢复步骤 |

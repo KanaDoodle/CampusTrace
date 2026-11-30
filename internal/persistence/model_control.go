@@ -55,10 +55,21 @@ type ModelPoolStats struct {
 }
 
 func (s *Store) EnsureModelPool(ctx context.Context, v ModelPoolPolicy) error {
-	if !regexp.MustCompile(`^[A-Za-z0-9:_-]{1,64}$`).MatchString(v.ID) || v.Capacity < 1 || v.Capacity > 16 || v.QueueLimit < 1 || v.QueueLimit > 256 || v.OwnerQueueLimit < 1 || v.OwnerQueueLimit > v.QueueLimit || v.DailyLimit < 1 || v.DailyLimit > 100000 || v.LeaseMS < 50 || v.LeaseMS > 60000 {
+	invalid := !regexp.MustCompile(`^[A-Za-z0-9:_-]{1,64}$`).MatchString(v.ID) ||
+		v.Capacity < 1 || v.Capacity > 16 ||
+		v.QueueLimit < 1 || v.QueueLimit > 256 ||
+		v.OwnerQueueLimit < 1 || v.OwnerQueueLimit > v.QueueLimit ||
+		v.DailyLimit < 1 || v.DailyLimit > 100000 ||
+		v.LeaseMS < 50 || v.LeaseMS > 60000
+	if invalid {
 		return ErrValidation
 	}
-	_, e := s.DB.ExecContext(ctx, "INSERT IGNORE INTO model_resource_pools(id,capacity,queue_limit,owner_queue_limit,daily_limit,lease_ms) VALUES(?,?,?,?,?,?)", v.ID, v.Capacity, v.QueueLimit, v.OwnerQueueLimit, v.DailyLimit, v.LeaseMS)
+	_, e := s.DB.ExecContext(ctx, `
+		INSERT IGNORE INTO model_resource_pools(
+			id, capacity, queue_limit, owner_queue_limit, daily_limit, lease_ms
+		) VALUES(?, ?, ?, ?, ?, ?)`,
+		v.ID, v.Capacity, v.QueueLimit, v.OwnerQueueLimit, v.DailyLimit, v.LeaseMS,
+	)
 	if e != nil {
 		return e
 	}
@@ -152,8 +163,22 @@ func (s *Store) EnqueueModelTicket(ctx context.Context, pool, user string, wait 
 		if total >= policy.QueueLimit || owned >= policy.OwnerQueueLimit {
 			return ErrModelQueueFull
 		}
-		out = ModelTicket{ID: d.ID(), PoolID: pool, UserID: user, State: "QUEUED", CreatedAt: now, WaitUntil: now.Add(wait), LeaseUntil: now.Add(time.Duration(policy.LeaseMS) * time.Millisecond), HoldUntil: now.Add(wait)}
-		_, e = tx.ExecContext(ctx, `INSERT INTO model_resource_tickets(id,pool_id,user_id,state,created_at,wait_until,lease_until,hold_until) VALUES(?,?,?,?,?,?,?,?)`, out.ID, pool, user, out.State, out.CreatedAt, out.WaitUntil, out.LeaseUntil, out.HoldUntil)
+		out = ModelTicket{
+			ID:         d.ID(),
+			PoolID:     pool,
+			UserID:     user,
+			State:      "QUEUED",
+			CreatedAt:  now,
+			WaitUntil:  now.Add(wait),
+			LeaseUntil: now.Add(time.Duration(policy.LeaseMS) * time.Millisecond),
+			HoldUntil:  now.Add(wait),
+		}
+		_, e = tx.ExecContext(ctx, `
+			INSERT INTO model_resource_tickets(
+				id, pool_id, user_id, state, created_at, wait_until, lease_until, hold_until
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+			out.ID, pool, user, out.State, out.CreatedAt, out.WaitUntil, out.LeaseUntil, out.HoldUntil,
+		)
 		return e
 	})
 	return out, e
