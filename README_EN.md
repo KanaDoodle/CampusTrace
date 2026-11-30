@@ -1,6 +1,6 @@
 # CampusTrace
 
-CampusTrace is a Go-based campus recruiting workbench and distributed backend system covering **job ingestion, side-by-side comparison with application-quota snapshots, reliable asynchronous analysis and search, and evidence-grounded interview preparation**.
+CampusTrace is a Go + Python/LangGraph **campus recruiting job analysis and interview-prep agent** system covering **job ingestion, side-by-side comparison with application-quota snapshots, reliable asynchronous analysis and search, and evidence-grounded interview preparation**.
 
 [中文](README.md) | **English** · [Core Engineering](#core-engineering) · [Architecture](#architecture) · [Quick Start](#quick-start)
 

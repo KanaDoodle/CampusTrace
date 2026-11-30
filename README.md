@@ -1,6 +1,6 @@
 # CampusTrace
 
-CampusTrace 是一个基于 Go 构建的校招求职工作台与分布式后端系统，覆盖**招聘信息导入、岗位对比与限投留档、可靠异步分析与检索、以及基于本次申请留档的面试准备与复盘**。
+CampusTrace 是一个面向校招求职的**岗位分析与面试准备 Agent** 系统（Go 后端 + Python / LangGraph），覆盖**招聘信息导入、岗位对比与限投留档、可靠异步分析与检索、以及基于本次申请留档的面试准备与复盘**。
 
 **中文** | [English](README_EN.md) · [核心工程设计](#核心工程设计) · [系统架构](#系统架构) · [快速启动](#快速启动) · [文档导航](#文档导航)
 
@@ -20,7 +20,7 @@ CampusTrace 是一个基于 Go 构建的校招求职工作台与分布式后端�
 | --- | --- | --- |
 | **并发确认投递计划并防材料篡改** | MySQL 事务内复核剩余名额、原子提交整组计划与 JD/简历快照，通过幂等回执避免重复提交；后续修改个人简历不影响历史申请留档。 | [申请闭环](docs/application-journey.md) |
 | **慢任务异步执行、故障重投与隔离** | **MySQL 事务 Outbox + Kafka 分通道投递**（10 主题独立消费组隔离慢任务），MySQL 持久化执行租约（`lease > timeout`）、投递修订号与延迟重试，先提交业务结果再提交消费位点。 | [可靠任务调度](docs/task-scheduling.md) |
-| **依赖自研 RPC 实现分析链路治理** | `Worker → Analysis` 通过独立 Go 模块接入 [KanaRPC](https://github.com/KanaDoodle/KanaRPC)（KNR2 协议 + etcd 服务发现），打通远端取消传播、连接平滑摘除，并以 SQL 调用凭据严格区分“发送前拒载（可重试）”与“已派发超时（UNKNOWN 不重放）”。 | [KanaRPC 接入设计](docs/kanarpc-migration.md) |
+| **基于 KanaRPC 实现分析链路治理** | `Worker → Analysis` 通过独立 Go 模块接入 [KanaRPC](https://github.com/KanaDoodle/KanaRPC)（KNR2 协议 + etcd 服务发现），打通远端取消传播、连接平滑摘除，并以 SQL 调用凭据严格区分“发送前拒载（可重试）”与“已派发超时（UNKNOWN 不重放）”。 | [KanaRPC 接入设计](docs/kanarpc-migration.md) |
 | **OpenSearch 故障隔离与回退性能调优** | Core / 远程查询 / SQL 回退三层并发与时间预算，带 `epoch` 隔离的查询熔断（读熔断不阻断写索引），故障回退 P95 从 **1,250 ms 降至 6.8 ms**；经 `pprof` 优化回退扫描，单文档匹配降至 **0 allocs**，1 万岗位扫描单请求内存分配下降 **58%**。 | [Search 故障隔离与调优](docs/search-resilience.md) |
 | **Go + Python/LangGraph 可恢复 Agent** | Python / LangGraph 仅负责状态图编排与 SQLite Checkpoint 中断恢复；Go 掌控账号认证、一次性能力令牌、模型预算预留、单步序号幂等重放与引用复核；模型响应丢失保留 **UNKNOWN 态** 防止自动重复付费调用。 | [Go + LangGraph 架构](docs/preparation-langgraph.md) |
 
